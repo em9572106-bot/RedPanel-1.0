@@ -1,0 +1,417 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p "app"
+          cat > "app/build.gradle.kts" <<'__END_OF_FILE__'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.redpanel"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.redpanel"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.12.0")
+          }
+          __END_OF_FILE__
+          mkdir -p "app/src/main"
+          cat > "app/src/main/AndroidManifest.xml" <<'__END_OF_FILE__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:label="Crosshair Red"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Floating crosshair overlay" />
+                  </service>
+              </application>
+          </manifest>
+          __END_OF_FILE__
+          mkdir -p "app/src/main/assets"
+          cat > "app/src/main/assets/overlay.html" <<'__END_OF_FILE__'
+          <!doctype html>
+          <html lang="th"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+          <style>
+          html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:sans-serif;color:#fff;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+          #panel{display:none;box-sizing:border-box;width:100%;height:100%;background:#140208f2;border:1px solid #ff1e32;border-radius:18px;padding:8px 12px}
+          #panel.open{display:block}
+          .bar{display:flex;justify-content:space-between;align-items:center;color:#ff6a78;font-weight:700;font-size:15px;padding:4px 0 6px;touch-action:none}
+          .bar button{background:#3b0610;color:#fff;border:1px solid #ff1e3299;border-radius:8px;padding:2px 12px;font-size:15px}
+          .sc{height:calc(100% - 38px);overflow-y:auto;touch-action:pan-y;padding-right:2px}
+          .row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:14px}
+          .row input{appearance:none;-webkit-appearance:none;width:44px;height:24px;border-radius:99px;background:#3f3f46;position:relative;margin:0;transition:.2s}
+          .row input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+          .row input:checked{background:#c4101f}.row input:checked::after{left:23px}
+          .lb{font-size:12px;color:#ffbbbb;padding-top:8px;display:flex;justify-content:space-between}
+          .sc input[type=range]{width:100%;accent-color:#ff1e32;margin:4px 0 0}
+          .chips{display:flex;gap:6px;padding-top:4px}
+          .chips button{flex:1;height:34px;border-radius:8px;border:1px solid #ff1e3266;background:#3b0610;color:#fff;font-size:17px;padding:0}
+          .chips button.on{border:2px solid #fff}
+          .hint{font-size:11px;color:#fecaca80;margin:10px 0 6px}
+          #bub{display:none;width:52px;height:52px;margin:2px;border-radius:50%;align-items:center;justify-content:center;font-size:22px;font-weight:800;background:radial-gradient(circle at 30% 30%,#ff5a68,#c4101f);border:2px solid #ff8a95;box-sizing:border-box;touch-action:none}
+          #bub.show{display:flex}
+          </style></head><body>
+          <div id="bub">P</div>
+          <div id="panel">
+            <div class="bar" id="bar"><span>⠿ Crosshair</span><button id="min">–</button></div>
+            <div class="sc">
+              <label class="row">แสดงเป้ากลางจอ <input type="checkbox" id="show" checked></label>
+              <div class="lb">รูปทรง</div><div class="chips" id="shapes"></div>
+              <div class="lb">สี</div><div class="chips" id="colors"></div>
+              <div class="lb">ขนาด <span id="v_size"></span></div><input type="range" id="size" min="20" max="300" value="80">
+              <div class="lb">ความหนา <span id="v_th"></span></div><input type="range" id="th" min="1" max="10" value="3">
+              <div class="lb">ความโปร่งใส <span id="v_op"></span></div><input type="range" id="op" min="10" max="100" value="100">
+              <div class="lb">เลื่อนซ้าย-ขวา <span id="v_ox"></span></div><input type="range" id="ox" min="-300" max="300" value="0">
+              <div class="lb">เลื่อนขึ้น-ลง <span id="v_oy"></span></div><input type="range" id="oy" min="-300" max="300" value="0">
+              <div class="hint">แตะวงกลม P เพื่อย่อ เป้ายังอยู่บนจอ นิ้วแตะทะลุได้</div>
+            </div>
+          </div>
+          <script>
+          var A=window.Android;
+          function call(f){try{if(A)A[f].apply(A,[].slice.call(arguments,1))}catch(e){}}
+          var $=function(i){return document.getElementById(i)};
+          var shapes=['•','+','◯','T','⊕'],colors=['#ff1e32','#00ff66','#00e5ff','#ffe600','#ffffff','#ff00ff'];
+          var shape=1,color=colors[0];
+
+          function chips(id,items,get,set,isColor){
+            var box=$(id);
+            items.forEach(function(it,i){
+              var b=document.createElement('button');
+              if(isColor)b.style.background=it;else b.textContent=it;
+              b.onclick=function(){set(i);mark()};
+              box.appendChild(b);
+            });
+            function mark(){[].forEach.call(box.children,function(c,i){c.classList.toggle('on',i===get())})}
+            mark();
+          }
+          chips('shapes',shapes,function(){return shape},function(i){shape=i;send()},false);
+          chips('colors',colors,function(){return colors.indexOf(color)},function(i){color=colors[i];send()},true);
+
+          function send(){
+            ['size','th','op','ox','oy'].forEach(function(k){$('v_'+k).textContent=$(k).value});
+            call('setCrosshair',$('show').checked,shape,color,+$('size').value,+$('op').value,+$('th').value,+$('ox').value,+$('oy').value);
+          }
+          ['show','size','th','op','ox','oy'].forEach(function(k){$(k).oninput=send;$(k).onchange=send});
+
+          function showPanel(){$('bub').classList.remove('show');$('panel').classList.add('open');call('setMode',true)}
+          function showBub(){$('panel').classList.remove('open');$('bub').classList.add('show');call('setMode',false)}
+          $('min').onclick=showBub;
+
+          function drag(h,tap){
+            var sx,sy,on=false,moved=false;
+            h.addEventListener('pointerdown',function(e){if(e.target.tagName==='BUTTON')return;on=true;moved=false;sx=e.clientX;sy=e.clientY;h.setPointerCapture(e.pointerId)});
+            h.addEventListener('pointermove',function(e){if(!on)return;var dx=e.clientX-sx,dy=e.clientY-sy;if(Math.abs(dx)>6||Math.abs(dy)>6)moved=true;if(moved)call('moveBy',dx,dy)});
+            h.addEventListener('pointerup',function(){if(on&&!moved&&tap)tap();on=false});
+            h.addEventListener('pointercancel',function(){on=false});
+          }
+          drag($('bar'));drag($('bub'),showPanel);
+          send();showBub();
+          </script></body></html>
+          __END_OF_FILE__
+          mkdir -p "app/src/main/java/com/example/redpanel"
+          cat > "app/src/main/java/com/example/redpanel/MainActivity.kt" <<'__END_OF_FILE__'
+          package com.example.redpanel
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              private var waiting = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.parseColor("#0a0204"))
+                      setPadding(60, 60, 60, 60)
+                  }
+                  root.addView(TextView(this).apply {
+                      text = "Crosshair\nRED EDITION"
+                      textSize = 30f
+                      setTextColor(Color.parseColor("#ff3b4e"))
+                      gravity = Gravity.CENTER
+                  })
+                  root.addView(TextView(this).apply {
+                      text = "\nเป้ากลางจอแบบลอยทับแอปอื่น เป็นภาพวางทับเท่านั้น ไม่ยุ่งกับเกมหรือแอปใด ๆ\n"
+                      setTextColor(Color.parseColor("#ffbbbb"))
+                      gravity = Gravity.CENTER
+                  })
+                  root.addView(Button(this).apply {
+                      text = "⚡ เปิดแผงลอย"
+                      setOnClickListener { start() }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "ปิดแผงลอย"
+                      setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)) }
+                  })
+                  setContentView(root)
+              }
+
+              private fun start() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      waiting = true
+                      startActivity(
+                          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                      )
+                      return
+                  }
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+                  startForegroundService(Intent(this, OverlayService::class.java))
+                  moveTaskToBack(true)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  // กลับมาจากหน้าตั้งค่าหลังเปิดสิทธิ์แล้ว ให้เริ่มแผงลอยเลย
+                  if (waiting && Settings.canDrawOverlays(this)) {
+                      waiting = false
+                      start()
+                  }
+              }
+          }
+          __END_OF_FILE__
+          mkdir -p "app/src/main/java/com/example/redpanel"
+          cat > "app/src/main/java/com/example/redpanel/OverlayService.kt" <<'__END_OF_FILE__'
+          package com.example.redpanel
+
+          import android.annotation.SuppressLint
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebView
+          import androidx.core.app.ServiceCompat
+          import kotlin.math.min
+
+          // วาดเป้าเล็งกลางจอ (ภาพเท่านั้น ไม่อ่านหรือยุ่งกับข้อมูลของแอปอื่น)
+          class CrosshairView(context: Context) : View(context) {
+              var shape = 1          // 0 จุด, 1 กากบาท, 2 วงกลม, 3 ตัว T, 4 กากบาท+จุด
+              var color = Color.RED
+              var thick = 3f
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+
+              override fun onDraw(c: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val r = min(width, height) / 2f - thick
+                  val gap = r * 0.22f
+                  p.color = color
+                  p.strokeWidth = thick
+                  p.style = Paint.Style.STROKE
+                  fun cross(up: Boolean) {
+                      c.drawLine(cx - r, cy, cx - gap, cy, p)
+                      c.drawLine(cx + gap, cy, cx + r, cy, p)
+                      c.drawLine(cx, cy + gap, cx, cy + r, p)
+                      if (up) c.drawLine(cx, cy - r, cx, cy - gap, p)
+                  }
+                  fun dot(rad: Float) { p.style = Paint.Style.FILL; c.drawCircle(cx, cy, rad, p); p.style = Paint.Style.STROKE }
+                  when (shape) {
+                      0 -> dot(thick * 1.6f)
+                      1 -> cross(true)
+                      2 -> { c.drawCircle(cx, cy, r, p); dot(thick) }
+                      3 -> cross(false)
+                      else -> { cross(true); dot(thick * 1.2f) }
+                  }
+              }
+          }
+
+          // หน้าตาเมนูเป็น HTML (assets/overlay.html) ส่วนเป้าเป็น native เพื่อให้นิ้วแตะทะลุได้
+          class OverlayService : Service() {
+              private lateinit var wm: WindowManager
+              private lateinit var lp: WindowManager.LayoutParams
+              private var web: WebView? = null
+              private var cross: CrosshairView? = null
+              private val ui = Handler(Looper.getMainLooper())
+
+              override fun onBind(intent: Intent?) = null
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate() {
+                  super.onCreate()
+                  wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  val nm = getSystemService(NotificationManager::class.java)
+                  nm.createNotificationChannel(NotificationChannel("panel", "Panel", NotificationManager.IMPORTANCE_LOW))
+                  val n = Notification.Builder(this, "panel")
+                      .setContentTitle("Crosshair กำลังทำงาน")
+                      .setSmallIcon(android.R.drawable.ic_menu_view)
+                      .build()
+                  ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  makeCross()
+                  makeWeb()
+              }
+
+              private fun params(w: Int, h: Int, touchable: Boolean = true) = WindowManager.LayoutParams(
+                  w, h,
+                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                      (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+                  PixelFormat.TRANSLUCENT
+              ).apply { gravity = Gravity.TOP or Gravity.START }
+
+              private fun makeCross() {
+                  val v = CrosshairView(this)
+                  cross = v
+                  wm.addView(v, params(dp(80), dp(80), false).apply { gravity = Gravity.CENTER })
+              }
+
+              @SuppressLint("SetJavaScriptEnabled")
+              private fun makeWeb() {
+                  val w = WebView(this).apply {
+                      setBackgroundColor(Color.TRANSPARENT)
+                      settings.javaScriptEnabled = true
+                      addJavascriptInterface(Bridge(), "Android")
+                      loadUrl("file:///android_asset/overlay.html")
+                  }
+                  web = w
+                  lp = params(dp(56), dp(56)).apply { x = dp(16); y = dp(200) }
+                  wm.addView(w, lp)
+              }
+
+              inner class Bridge {
+                  @JavascriptInterface
+                  fun moveBy(dx: Float, dy: Float) {
+                      ui.post {
+                          val d = resources.displayMetrics.density
+                          lp.x = (lp.x + dx * d).toInt().coerceAtLeast(0)
+                          lp.y = (lp.y + dy * d).toInt().coerceAtLeast(0)
+                          web?.let { wm.updateViewLayout(it, lp) }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun setMode(panel: Boolean) {
+                      ui.post {
+                          val maxH = resources.displayMetrics.heightPixels - dp(60)
+                          lp.width = if (panel) dp(260) else dp(56)
+                          lp.height = if (panel) min(dp(440), maxH) else dp(56)
+                          web?.let { wm.updateViewLayout(it, lp) }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun setCrosshair(show: Boolean, shape: Int, color: String, size: Int, opacity: Int,
+                                   thick: Int, ox: Int, oy: Int) {
+                      ui.post {
+                          val v = cross ?: return@post
+                          v.visibility = if (show) View.VISIBLE else View.GONE
+                          v.shape = shape
+                          v.color = runCatching { Color.parseColor(color) }.getOrDefault(Color.RED)
+                          v.thick = dp(thick).toFloat()
+                          v.alpha = opacity / 100f
+                          val r = v.layoutParams as WindowManager.LayoutParams
+                          r.width = dp(size); r.height = dp(size)
+                          r.x = dp(ox); r.y = dp(oy)
+                          v.invalidate()
+                          wm.updateViewLayout(v, r)
+                      }
+                  }
+              }
+
+              override fun onDestroy() {
+                  listOf(web, cross).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+                  web?.destroy()
+                  super.onDestroy()
+              }
+          }
+          __END_OF_FILE__
+          cat > "build.gradle.kts" <<'__END_OF_FILE__'
+          plugins {
+              id("com.android.application") version "8.2.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.22" apply false
+          }
+          __END_OF_FILE__
+          cat > "gradle.properties" <<'__END_OF_FILE__'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          __END_OF_FILE__
+          cat > "settings.gradle.kts" <<'__END_OF_FILE__'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "RedPanel"
+          include(":app")
+          __END_OF_FILE__
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RedPanel-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
